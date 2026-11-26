@@ -675,12 +675,20 @@ function outletHariIni(tgl) {
   const o = info && info.outlet;
   return o && o.tanggal === tgl ? o : { buka: null, tutup: null };
 }
+// Jadwal buka outlet (dari Pengaturan server) dan keterlambatan laporan Buka pada waktu ms.
+const jamBukaOutlet = () => (info && info.jamBukaOutlet) || '07:00';
+const keMenit = hm => { const m = /^(\d{1,2})[:.](\d{2})/.exec(String(hm || '')); return m ? +m[1] * 60 + +m[2] : null; };
+function telatBuka(ms) { const b = keMenit(jamBukaOutlet()), m = keMenit(fmtJam(ms)); return b == null || m == null ? 0 : Math.max(0, m - b); }
+const durasi = m => { const j = Math.floor(m / 60), s = m % 60; return (j ? j + ' jam' + (s ? ' ' : '') : '') + (s || !j ? s + ' menit' : ''); };
 function kartuOutlet(tgl) {
-  const o = outletHariIni(tgl);
+  const o = outletHariIni(tgl), pj = (info && info.pjOutlet) || {};
   const antri = j => queue.some(q => q.action === 'outlet' && q.payload.jenis === j);
-  const baris = (j, x) => '<div class="item"><div class="ico ' + (x ? 'g' : antri(j) ? 'o' : j === 'Buka' ? 't' : 'r') + '">' + (x ? ICON.check : j === 'Buka' ? ICON.unlock : ICON.lock) + '</div>' +
+  const telatTeks = x => x && x.telat > 0 ? '<div class="small" style="color:var(--red);font-weight:700">Terlambat ' + esc(durasi(x.telat)) + (x.pj && x.pj !== '-' ? ' · PJ ' + esc(x.pj) : '') + '</div>' : '';
+  const pjTeks = j => { const n = pj[j.toLowerCase()]; return n ? '<div class="small">PJ kunci: ' + esc(n) + (j === 'Buka' ? ' · jadwal ' + esc(jamBukaOutlet()) : '') + '</div>' : ''; };
+  const baris = (j, x) => '<div class="item"><div class="ico ' + (x ? (x.telat > 0 ? 'r' : 'g') : antri(j) ? 'o' : j === 'Buka' ? 't' : 'r') + '">' + (x ? ICON.check : j === 'Buka' ? ICON.unlock : ICON.lock) + '</div>' +
     '<div class="f"><div class="t">' + j + ' Outlet</div><div class="small">' +
-    (x ? esc(x.jam) + ' · ' + esc(x.nama) + ' · SOP ' + esc(x.lengkap) + (x.belum ? ' ⚠️' : '') : antri(j) ? 'Menunggu dikirim' : 'Belum ada laporan') + '</div></div>' +
+    (x ? esc(x.jam) + ' · ' + esc(x.nama) + ' · SOP ' + esc(x.lengkap) + (x.belum ? ' ⚠️' : '') : antri(j) ? 'Menunggu dikirim' : 'Belum ada laporan') + '</div>' +
+    (x ? telatTeks(x) : pjTeks(j)) + '</div>' +
     '<button class="btn ' + (x ? 'ghost' : 'light') + '" data-outlet="' + j + '" style="padding:9px 12px">' + (x ? 'Lapor lagi' : 'Lapor') + '</button></div>';
   return '<div class="card"><b>Outlet hari ini</b><div class="small">Foto gembok/pintu + checklist SOP, wajib di apotek.</div>' +
     baris('Buka', o.buka) + baris('Tutup', o.tutup) + '</div>';
@@ -714,11 +722,14 @@ async function simpanFotoOutlet(lagi) {
 }
 function checklistOutlet() {
   const jenis = outletJenis, items = ((info && info.sop) || {})[jenis.toLowerCase()] || [];
+  const telat = jenis === 'Buka' && outletShots.length ? telatBuka(outletShots[0].d.waktu) : 0;
   const ck = (id, t) => '<label style="display:flex;align-items:flex-start;gap:12px;font-weight:500;color:var(--ink);font-size:15px;margin:0;padding:10px 0;border-bottom:1px solid var(--line)">' +
     '<input type="checkbox" id="' + id + '" style="width:22px;height:22px;flex:none;margin:0;accent-color:var(--teal)"> <span>' + t + '</span></label>';
   modal('<h3>Checklist SOP ' + jenis + ' Outlet</h3><p class="small" style="margin:4px 0 6px">' + outletShots.length + ' foto siap. Centang setiap langkah yang sudah dilakukan.</p>' +
+    (telat ? '<div class="err" style="margin:6px 0 4px"><b>Terlambat ' + esc(durasi(telat)) + '</b> dari jadwal buka ' + esc(jamBukaOutlet()) + '. Tulis alasannya di Catatan.</div>' : '') +
     (items.length ? items.map((it, i) => ck('oc' + i, esc(it))).join('') : '<p class="small">Daftar SOP belum dimuat (diatur admin di tab "SOP Outlet").</p>') +
-    '<label for="oCat">Catatan</label><textarea id="oCat" class="inp" rows="2" maxlength="300" placeholder="Wajib diisi bila ada langkah yang tidak dilakukan"></textarea>' +
+    '<label for="oCat">' + (telat ? 'Alasan terlambat (wajib)' : 'Catatan') + '</label><textarea id="oCat" class="inp" rows="2" maxlength="300" placeholder="' +
+    (telat ? 'Mis. hujan deras, ban bocor, kunci tertinggal' : 'Wajib diisi bila ada langkah yang tidak dilakukan') + '"></textarea>' +
     '<div id="oErr" class="err hidden"></div>' +
     '<div class="row" style="margin-top:14px"><button class="btn ghost f" id="oBatal">Batal</button><button class="btn primary f" id="oKirim">Kirim Laporan</button></div>');
   modalKunci = true;
@@ -731,6 +742,7 @@ function checklistOutlet() {
     const err = $('#oErr'); err.classList.add('hidden');
     const cek = items.map((it, i) => ({ item: it, ok: $('#oc' + i).checked }));
     const catatan = $('#oCat').value.trim();
+    if (telat && catatan.length < 3) return showErr(err, 'Buka Outlet terlambat ' + durasi(telat) + '. Tulis alasan keterlambatan di kolom Catatan.');
     if (cek.some(c => !c.ok) && !catatan) return showErr(err, 'Ada langkah yang belum dicentang. Centang semua, atau tulis alasannya di Catatan.');
     const d = outletShots[0].d;
     const payload = {
@@ -747,9 +759,13 @@ function checklistOutlet() {
       await Q.del(item.id);
       if (r.outlet) { info.outlet = r.outlet; LS.set('info', info); }
       await loadQueue(); renderHome();
-      const x = r.rekam || {};
+      const x = r.rekam || {}, tl = x.telat != null ? x.telat : telat, kb = x.kunciBesok;
       modal('<div class="okc">' + ICON.check + '</div><h3 class="center">' + esc(jenis) + ' Outlet terlapor</h3>' +
-        '<p class="center"><b style="font-size:28px">' + esc(x.jam || item.jam) + '</b><br><span class="chip ' + (cek.some(c => !c.ok) ? 'warn' : 'ok') + '">Checklist ' + esc(x.lengkap || '') + '</span>' +
+        '<p class="center"><b style="font-size:28px">' + esc(x.jam || item.jam) + '</b><br>' +
+        (jenis === 'Buka' ? (tl > 0 ? '<span class="chip bad">Terlambat ' + esc(durasi(tl)) + '</span> ' : '<span class="chip ok">Tepat waktu</span> ') : '') +
+        '<span class="chip ' + (cek.some(c => !c.ok) ? 'warn' : 'ok') + '">Checklist ' + esc(x.lengkap || '') + '</span>' +
+        (x.pj ? '<br><span class="small">PJ kunci ' + esc(jenis.toLowerCase()) + ': ' + esc(x.pj) + '</span>' : '') +
+        (kb ? '<br><span class="small">Serah terima kunci besok → Buka: <b>' + esc(kb.buka || '-') + '</b> · Tutup: <b>' + esc(kb.tutup || '-') + '</b></span>' : '') +
         (r.telegram ? '<br><span class="small">Terkirim ke grup Telegram</span>' : '') + '</p>' +
         '<button class="btn primary block" id="mOk">Selesai</button>');
       $('#mOk').onclick = closeModal;
@@ -988,7 +1004,16 @@ function drawStamp(ctx, W, H, d) {
   if (d.jarak != null) small.push(fmtM(d.jarak) + ' dari ' + apotek + ' · ' + (d.inside ? 'dalam area' : 'DI LUAR AREA'));
   small.push((d.sumberWaktu ? 'Waktu terverifikasi ' + (d.sumberWaktu === 'gps' ? 'satelit GPS' : 'internet') : 'Waktu dari jam HP (belum terverifikasi)') + ' · ID ' + d.id.slice(0, 8).toUpperCase());
   const line = 31 * s, timeH = 92 * s, nameH = 44 * s;
-  const bandH = pad + timeH + nameH + small.length * line + pad * 0.6;
+  // Label TERLAMBAT yang tidak muat di samping label jenis turun ke baris sendiri (pita bawah ikut lebih tinggi).
+  let turun = 0;
+  if (d.telat > 0) {
+    ctx.font = font('700', 78); const w0 = ctx.measureText(fmtJam(d.waktu)).width + 18 * s;
+    ctx.font = font('700', 21);
+    const lb0 = d.label || '', w1 = ctx.measureText(lb0).width + 22 * s, w2 = ctx.measureText('TERLAMBAT ' + durasi(d.telat).toUpperCase()).width + 22 * s;
+    if (pad + w0 + 18 * s + w1 + 10 * s + w2 > W - pad) turun = 42 * s;
+    ctx.font = font('400', 22);
+  }
+  const bandH = pad + timeH + turun + nameH + small.length * line + pad * 0.6;
   const y0 = H - bandH;
   const g = ctx.createLinearGradient(0, y0 - 70 * s, 0, H);
   g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.3, 'rgba(0,0,0,.55)'); g.addColorStop(1, 'rgba(0,0,0,.8)');
@@ -1008,6 +1033,15 @@ function drawStamp(ctx, W, H, d) {
   ctx.font = font('700', 21); const lbw = ctx.measureText(label).width + 22 * s;
   ctx.fillStyle = d.label ? (d.jenis === 'Buka' ? '#1C9A5E' : '#C0392B') : d.jenis === 'Masuk' ? '#0FADA6' : '#F5A01A'; rr(ctx, bx + 18 * s, y + 44 * s, lbw, 34 * s, 8 * s); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.fillText(label, bx + 29 * s, y + 51 * s);
+  if (d.telat > 0) {
+    // Laporan Buka Outlet lewat jadwal: label merah dengan durasi keterlambatan.
+    const tl = 'TERLAMBAT ' + durasi(d.telat).toUpperCase(), tx = bx + 18 * s + lbw + 10 * s;
+    const tw = ctx.measureText(tl).width + 22 * s;
+    let ty = y + 44 * s, tx2 = tx;
+    if (turun) { tx2 = pad; ty = y + timeH - 4 * s; y += turun; } // tidak muat: turun ke baris berikutnya
+    ctx.fillStyle = '#E02424'; rr(ctx, tx2, ty, tw, 34 * s, 8 * s); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText(tl, tx2 + 11 * s, ty + 7 * s);
+  }
   y += timeH;
   ctx.shadowBlur = 4 * s;
   ctx.font = font('700', 30); ctx.fillStyle = '#fff'; ctx.fillText(d.nama, pad, y); y += nameH;
@@ -1045,6 +1079,8 @@ $('#shutter').onclick = async () => {
     lat: ls.L.lat, lng: ls.L.lng, acc: ls.L.acc, mock: !!ls.L.mock,
     jarak: ls.d, inside: ls.inside, alamat: alamat && alamatAt && jarak(ls.L.lat, ls.L.lng, alamatAt.lat, alamatAt.lng) < 150 ? alamat : ''
   };
+  // Keterlambatan dihitung dari foto pertama Buka Outlet (foto ke-2/3 ikut label yang sama).
+  if (outlet && outletJenis === 'Buka') shotData.telat = telatBuka(outletShots.length ? outletShots[0].d.waktu : shotData.waktu);
   drawStamp(ctx, W, H, shotData);
   v.pause();
   c.classList.remove('hidden'); v.classList.add('hidden');
