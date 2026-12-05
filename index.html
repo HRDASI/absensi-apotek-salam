@@ -598,6 +598,22 @@ async function refresh() {
   }
 }
 
+/* ---------- Update APK ---------- */
+// "1.13" > "1.9": bandingkan per angka.
+function versiLebihBaru(a, b) {
+  const x = String(a || '').split('.').map(Number), y = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+  return false;
+}
+// Hanya aplikasi Android (versi iPhone/web sudah otomatis terbaru).
+function updateApk() { const a = info && info.apk; return N && a && a.url && versiLebihBaru(a.versi, dev.app) ? a : null; }
+async function pasangUpdate() {
+  const a = updateApk(); if (!a) return;
+  if (queue.length && !(await confirmBox('Masih ada absen belum terkirim', 'Kirim dulu ' + queue.length + ' absen yang tertunda (butuh internet) sebelum memperbarui, supaya tidak hilang.', 'Tetap perbarui'))) return;
+  N.openUrl(a.url);
+  alertBox('Mengunduh versi ' + esc(a.versi), 'Tunggu unduhan selesai, lalu buka file <b>AbsensiApotekSalam-v' + esc(a.versi) + '.apk</b> dan tekan <b>Update / Pasang</b>. Data dan login Anda tetap tersimpan.');
+}
+
 function todayData() {
   const t = ymd(nowMs(st()));
   if (!today || today.tanggal !== t) return { tanggal: t, masuk: null, pulang: null };
@@ -622,6 +638,9 @@ function renderHome() {
       (user.peran === 'admin' ? '<span class="chip">Admin</span>' : '') + '</div>' +
       '<div class="clock" id="hClock">--:--<small>:--</small></div><div class="small" id="hDate"></div>' +
       '<div id="hTime" style="margin-top:8px"></div></div>' +
+    (updateApk() ? '<div class="banner" style="background:var(--teal-l,#d8f3f1);color:var(--ink)"><div class="ico t">' + ICON.cloud + '</div><div class="f" style="flex:1">' +
+      '<b>Versi baru ' + esc(updateApk().versi) + ' tersedia.</b> Versi Anda ' + esc(dev.app || '-') + '.</div>' +
+      '<button class="btn primary" id="hUpd" style="padding:9px 12px">Perbarui</button></div>' : '') +
     (qn ? '<div class="banner"><div class="ico o">' + ICON.cloud + '</div><div class="f" style="flex:1">' +
       (qErr ? '<b>' + qErr + ' absen gagal dikirim.</b> Lihat di Riwayat.' : '<b>' + qn + ' absen menunggu dikirim.</b> Akan terkirim otomatis saat ada internet.') +
       '</div><button class="btn light" id="hFlush" style="padding:9px 12px">Kirim</button></div>' : '') +
@@ -638,6 +657,7 @@ function renderHome() {
   $('#hIn').onclick = () => openCam('Masuk');
   $('#hOut').onclick = () => openCam('Pulang');
   if ($('#hFlush')) $('#hFlush').onclick = () => flush(true);
+  if ($('#hUpd')) $('#hUpd').onclick = pasangUpdate;
   tickHome();
 }
 
@@ -1413,10 +1433,12 @@ function renderAkun() {
       '<div class="kv"><span>Lokasi apotek</span><span>' + (A ? 'Radius ' + A.radius + ' m' + (A.wajib ? ' (wajib)' : '') : 'Belum diatur') + '</span></div>' +
       '<div class="kv"><span>HP ini</span><span>' + esc(dev.model) + '</span></div>' +
       '<div class="kv"><span>ID perangkat</span><span>' + esc(String(dev.id).slice(0, 8)) + '</span></div>' +
-      '<div class="kv"><span>Versi aplikasi</span><span>' + esc(dev.app || '1.0') + '</span></div></div>' +
+      '<div class="kv"><span>Versi aplikasi</span><span>' + esc(dev.app || '1.0') + (updateApk() ? ' · <b style="color:var(--red)">ada versi ' + esc(updateApk().versi) + '</b>' : N ? ' · terbaru' : '') + '</span></div></div>' +
+    (updateApk() ? '<button class="btn primary block" id="aUpd" style="margin-bottom:8px">Perbarui ke versi ' + esc(updateApk().versi) + '</button>' : '') +
     '<div class="card small" style="line-height:1.55"><b style="color:var(--ink)">Privasi</b><br>Tanpa iklan dan tanpa pelacak. Foto dan lokasi hanya dikirim ke Google Sheet & Google Drive milik Apotek Salam, dan hanya saat Anda menekan tombol absen.</div>' +
     '<button class="btn ghost block" id="aRefresh">Perbarui data dari server</button>' +
     '<button class="btn danger block" id="aLogout" style="margin-top:8px">Keluar</button>';
+  if ($('#aUpd')) $('#aUpd').onclick = pasangUpdate;
   $('#aRefresh').onclick = async () => { busy('Memperbarui...'); await refresh(); closeModal(); renderAkun(); toast('Data diperbarui.'); };
   $('#aLogout').onclick = async () => {
     if (queue.length && !(await confirmBox('Masih ada absen belum terkirim', 'Ada ' + queue.length + ' absen yang belum terkirim. Absen tersebut akan dikirim saat Anda masuk lagi. Tetap keluar?', 'Keluar'))) return;
