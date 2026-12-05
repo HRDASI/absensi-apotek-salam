@@ -668,7 +668,46 @@ function pilihShiftMasuk() {
     return nm;
   });
 }
-let camShift = '';
+let camShift = '', camKunci = '';
+
+/* ---------- Cek kunci saat absen ---------- */
+// Nama PJ kunci hari ini (dari tab Jadwal), hanya bila data jadwal memang untuk hari ini.
+function pjHariIni(j) {
+  const pj = (info && info.pjOutlet) || {};
+  return pj.tanggal && pj.tanggal !== todayData().tanggal ? '' : (pj[j] || '');
+}
+function sayaPj(j) { return pjHariIni(j).split(' & ').some(n => n && user && n.toLowerCase() === user.nama.toLowerCase()); }
+// Pulang shift Pagi: centang wajib serah terima kunci.
+function cekKunciPulang() {
+  const l3 = pjHariIni('tutup');
+  return new Promise(res => {
+    let v = false;
+    modal('<h3>🔑 Cek kunci sebelum pulang</h3><p>Pastikan tidak ada kunci outlet yang terbawa di tas Anda. Kunci Tutup harus tetap di outlet' +
+      (l3 ? ' untuk <b>' + esc(l3) + '</b> (L3 hari ini)' : ' untuk shift sore') + '.</p>' +
+      '<label style="display:flex;align-items:flex-start;gap:12px;font-weight:600;color:var(--ink);font-size:15px;margin:0 0 6px;padding:12px;border:1.5px solid var(--line);border-radius:12px">' +
+      '<input type="checkbox" id="kCek" style="width:22px;height:22px;flex:none;margin:0;accent-color:var(--teal)"> <span>Kunci sudah serah terima</span></label>' +
+      '<div id="kErr" class="err hidden"></div>' +
+      '<div class="row" style="margin-top:12px"><button class="btn ghost f" id="mNo">Batal</button><button class="btn primary f" id="mYes">Lanjut absen</button></div>', () => res(v));
+    $('#mNo').onclick = closeModal;
+    $('#mYes').onclick = () => {
+      if (!$('#kCek').checked) return showErr($('#kErr'), 'Centang dulu "Kunci sudah serah terima". Cek tas Anda, kunci outlet jangan sampai terbawa pulang.');
+      v = true; closeModal();
+    };
+  });
+}
+// Masuk oleh Leader sore (L3): kunci Tutup sudah ada di outlet?
+function tanyaKunciTutup() {
+  return new Promise(res => {
+    let v = '';
+    modal('<h3>🔑 Kunci Tutup</h3><p>Hari ini Anda Leader sore (L3) yang mengunci outlet. <b>Kunci Tutup sudah ada di outlet / di tangan Anda?</b></p>' +
+      '<button class="btn primary block" style="margin-bottom:8px" id="kAda">Ya, kunci ada</button>' +
+      '<button class="btn orange block" style="margin-bottom:8px" id="kTidak">Tidak ada</button>' +
+      '<button class="btn light block" id="mNo">Batal</button>', () => res(v));
+    $('#mNo').onclick = closeModal;
+    $('#kAda').onclick = () => { v = 'ada'; closeModal(); };
+    $('#kTidak').onclick = () => { v = 'tidak'; closeModal(); };
+  });
+}
 
 /* ---------- Buka & Tutup Outlet ---------- */
 function outletHariIni(tgl) {
@@ -866,6 +905,15 @@ async function openCam(jenis) {
     if (nm === null) return;
     camShift = nm;
   } else camShift = shiftHariIni(td); // Pulang ikut shift absen masuk (server juga mencocokkan)
+  camKunci = '';
+  if (jenis === 'Pulang' && /^pagi$/i.test(camShift || '')) {
+    if (!(await cekKunciPulang())) return;
+    camKunci = 'serah';
+  } else if (jenis === 'Masuk' && sayaPj('tutup')) {
+    camKunci = await tanyaKunciTutup();
+    if (!camKunci) return;
+    if (camKunci === 'tidak') await alertBox('Alarm dikirim saat absen', 'Setelah absen masuk terkirim, grup tim langsung diberi peringatan agar shift pagi segera mengecek dan mengembalikan Kunci Tutup.');
+  }
   camMode = 'absen'; camJenis = jenis; facing = 'user';
   await siapkanKamera('Absen ' + jenis);
 }
@@ -1073,7 +1121,7 @@ $('#shutter').onclick = async () => {
   const s2 = st();
   const outlet = camMode === 'outlet';
   shotData = {
-    id: uuid(), jenis: outlet ? outletJenis : camJenis, nama: user.nama, shift: outlet ? '' : camShift,
+    id: uuid(), jenis: outlet ? outletJenis : camJenis, nama: user.nama, shift: outlet ? '' : camShift, kunci: outlet ? '' : camKunci,
     label: outlet ? (outletJenis === 'Buka' ? 'BUKA OUTLET' : 'TUTUP OUTLET · TERKUNCI') : '',
     waktu: nowMs(s2), waktuHp: s2.deviceTime, sumberWaktu: s2.time ? s2.timeSource : '',
     lat: ls.L.lat, lng: ls.L.lng, acc: ls.L.acc, mock: !!ls.L.mock,
@@ -1106,7 +1154,7 @@ $('#send').onclick = async () => {
     const payload = {
       id: d.id, jenis: d.jenis, waktu: d.waktu, waktuHp: d.waktuHp, sumberWaktu: d.sumberWaktu,
       lat: d.lat, lng: d.lng, acc: d.acc, mock: d.mock, alamat: d.alamat,
-      catatan: $('#catatan').value.trim(), foto: b64(buf), hash, antri: false, shift: d.shift
+      catatan: $('#catatan').value.trim(), foto: b64(buf), hash, antri: false, shift: d.shift, kunci: d.kunci || undefined
     };
     const item = { id: d.id, nama: user.nama, created: Date.now(), payload, jam: fmtJam(d.waktu), tanggal: ymd(d.waktu) };
     await Q.put(item);
