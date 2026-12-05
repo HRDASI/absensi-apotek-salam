@@ -614,6 +614,19 @@ async function pasangUpdate() {
   alertBox('Mengunduh versi ' + esc(a.versi), 'Tunggu unduhan selesai, lalu buka file <b>AbsensiApotekSalam-v' + esc(a.versi) + '.apk</b> dan tekan <b>Update / Pasang</b>. Data dan login Anda tetap tersimpan.');
 }
 
+// Tombol "Cek pembaruan" di Akun: ambil info terbaru dari server, lalu tawarkan unduhan bila ada versi baru.
+async function cekPembaruan() {
+  if (!updateApk()) {
+    const t0 = info && info.serverTime;
+    busy('Mengecek pembaruan...');
+    try { await refresh(); } catch (e) { }
+    closeModal(); renderAkun();
+    if (!info || info.serverTime === t0) return alertBox('Gagal mengecek', 'Tidak bisa terhubung ke server. Periksa internet lalu coba lagi.');
+  }
+  if (updateApk()) return pasangUpdate();
+  alertBox('Sudah versi terbaru', 'Aplikasi Anda versi <b>' + esc(dev.app || '-') + '</b>, sudah yang terbaru.');
+}
+
 function todayData() {
   const t = ymd(nowMs(st()));
   if (!today || today.tanggal !== t) return { tanggal: t, masuk: null, pulang: null };
@@ -1434,11 +1447,12 @@ function renderAkun() {
       '<div class="kv"><span>HP ini</span><span>' + esc(dev.model) + '</span></div>' +
       '<div class="kv"><span>ID perangkat</span><span>' + esc(String(dev.id).slice(0, 8)) + '</span></div>' +
       '<div class="kv"><span>Versi aplikasi</span><span>' + esc(dev.app || '1.0') + (updateApk() ? ' · <b style="color:var(--red)">ada versi ' + esc(updateApk().versi) + '</b>' : N ? ' · terbaru' : '') + '</span></div></div>' +
-    (updateApk() ? '<button class="btn primary block" id="aUpd" style="margin-bottom:8px">Perbarui ke versi ' + esc(updateApk().versi) + '</button>' : '') +
+    (updateApk() ? '<button class="btn primary block" id="aUpd" style="margin-bottom:8px">Perbarui ke versi ' + esc(updateApk().versi) + '</button>'
+      : N ? '<button class="btn light block" id="aUpd" style="margin-bottom:8px">Cek pembaruan aplikasi</button>' : '') +
     '<div class="card small" style="line-height:1.55"><b style="color:var(--ink)">Privasi</b><br>Tanpa iklan dan tanpa pelacak. Foto dan lokasi hanya dikirim ke Google Sheet & Google Drive milik Apotek Salam, dan hanya saat Anda menekan tombol absen.</div>' +
     '<button class="btn ghost block" id="aRefresh">Perbarui data dari server</button>' +
     '<button class="btn danger block" id="aLogout" style="margin-top:8px">Keluar</button>';
-  if ($('#aUpd')) $('#aUpd').onclick = pasangUpdate;
+  if ($('#aUpd')) $('#aUpd').onclick = cekPembaruan;
   $('#aRefresh').onclick = async () => { busy('Memperbarui...'); await refresh(); closeModal(); renderAkun(); toast('Data diperbarui.'); };
   $('#aLogout').onclick = async () => {
     if (queue.length && !(await confirmBox('Masih ada absen belum terkirim', 'Ada ' + queue.length + ' absen yang belum terkirim. Absen tersebut akan dikirim saat Anda masuk lagi. Tetap keluar?', 'Keluar'))) return;
